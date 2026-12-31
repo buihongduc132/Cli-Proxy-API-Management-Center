@@ -215,21 +215,20 @@ describe('mapSnapshotToQuotaState', () => {
     expect(state.billing?.periodHours).toBe(168);
   });
 
-  test('handles unknown and unsupported statuses cleanly without throwing', () => {
+  test('does not map unknown and unsupported statuses to error or inflate attentionCount', () => {
     for (const status of ['unknown', 'unsupported'] as const) {
       const snapshot: HomeQuotaCredentialSnapshot = {
         auth_index: `auth-${status}`,
         credential_id: `cred-${status}`,
         provider: 'claude',
         status,
-        error: `Quota ${status}`,
+        error: null,
       };
 
       const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
-      expect(state.status).toBe('error');
+      expect(state.status).not.toBe('error');
       expect(state.windows).toEqual([]);
-      expect(typeof state.error).toBe('string');
-      expect(state.error?.length).toBeGreaterThan(0);
+      expect(state.error ?? '').not.toContain('Unknown error');
     }
   });
 
@@ -335,8 +334,35 @@ describe('mapSnapshotToQuotaState', () => {
     });
   });
 
-  test('handles Home v1.3.4 quota_status unknown/unsupported/error without status field', () => {
-    for (const quotaStatus of ['unknown', 'unsupported', 'error'] as const) {
+  test('maps low quota_status to success', () => {
+    const snapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'live-low-1',
+      credential_id: 'cred-low-1',
+      provider: 'claude',
+      quota_status: 'low',
+      primary_windows: [
+        {
+          id: 'claude-five-hour',
+          label: '5-hour',
+          remaining_ratio: 0.12,
+          reset_at: '2026-12-31T13:00:00Z',
+          window_seconds: 18000,
+        },
+      ],
+    };
+
+    const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
+    expect(state.status).toBe('success');
+    expect(state.windows).toHaveLength(1);
+    expect(state.windows[0]).toMatchObject({
+      id: 'claude-five-hour',
+      usedPercent: 88,
+      resetAtMs: Date.parse('2026-12-31T13:00:00Z'),
+    });
+  });
+
+  test('does not map Home v1.3.4 quota_status unknown/unsupported to error or Unknown error', () => {
+    for (const quotaStatus of ['unknown', 'unsupported'] as const) {
       const snapshot = {
         auth_index: `live-${quotaStatus}`,
         credential_id: `cred-${quotaStatus}`,
@@ -345,10 +371,59 @@ describe('mapSnapshotToQuotaState', () => {
       } as unknown as HomeQuotaCredentialSnapshot;
 
       const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
-      expect(state.status).toBe('error');
+      expect(state.status).not.toBe('error');
       expect(state.windows).toEqual([]);
-      expect(typeof state.error).toBe('string');
-      expect(state.error?.length).toBeGreaterThan(0);
+      expect(state.error ?? '').not.toContain('Unknown error');
     }
+  });
+
+  test('uses last_error.message when quota_status is error and error is null', () => {
+    const snapshot = {
+      auth_index: 'live-error-1',
+      credential_id: 'cred-error-1',
+      provider: 'claude',
+      quota_status: 'error',
+      error: null,
+      last_error: { message: 'token_expired' },
+    } as unknown as HomeQuotaCredentialSnapshot;
+
+    const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
+    expect(state.status).toBe('error');
+    expect(state.windows).toEqual([]);
+    expect(state.error).toBe('token_expired');
+  });
+
+  test('does not inherit snapshot.earliest_reset_at for a window with reset_at: null when another window has a real reset_at', () => {
+    const snapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'live-null-reset-1',
+      credential_id: 'cred-null-reset-1',
+      provider: 'claude',
+      quota_status: 'healthy',
+      earliest_reset_at: '2027-01-06T08:00:00Z',
+      primary_windows: [
+        {
+          id: 'claude-five-hour',
+          label: '5-hour',
+          remaining_ratio: 0.9,
+          reset_at: null,
+          window_seconds: 18000,
+        },
+        {
+          id: 'claude-seven-day',
+          label: '7-day',
+          remaining_ratio: 0.5,
+          reset_at: '2027-01-06T08:00:00Z',
+          window_seconds: 604800,
+        },
+      ],
+    };
+
+    const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
+    expect(state.status).toBe('success');
+    expect(state.windows).toHaveLength(2);
+    expect(state.windows[0].id).toBe('claude-five-hour');
+    expect(state.windows[0].resetAtMs).toBeNull();
+    expect(state.windows[1].id).toBe('claude-seven-day');
+    expect(state.windows[1].resetAtMs).toBe(Date.parse('2027-01-06T08:00:00Z'));
   });
 });
