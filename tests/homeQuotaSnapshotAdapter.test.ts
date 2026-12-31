@@ -1,0 +1,235 @@
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import type { TFunction } from 'i18next';
+import { apiClient } from '@/services/api/client';
+import {
+  fetchHomeQuotaSnapshotMap,
+  mapSnapshotToQuotaState,
+  type HomeQuotaCredentialSnapshot,
+} from '@/services/api/quotaSnapshot';
+import type {
+  AntigravityQuotaState,
+  ClaudeQuotaState,
+  CodexQuotaState,
+  XaiQuotaState,
+} from '@/types';
+
+const t = ((key: string) => key) as TFunction;
+
+const spies: Array<{ mockRestore(): void }> = [];
+afterEach(() => {
+  spies.splice(0).forEach((spy) => spy.mockRestore());
+});
+
+describe('fetchHomeQuotaSnapshotMap', () => {
+  test('calls GET /quota/credentials?limit=200 (never /requests/api-call) and keys map by auth_index and credential_id', async () => {
+    const claudeSnapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'auth-101',
+      credential_id: 'cred-claude-1',
+      provider: 'claude',
+      status: 'ok',
+      primary_windows: [
+        {
+          id: 'claude-five-hour',
+          label: '5-hour window',
+          remainingPercent: 80,
+          resetAt: '2026-12-31T13:00:00Z',
+          periodHours: 5,
+        },
+        {
+          id: 'claude-seven-day',
+          label: '7-day window',
+          remainingPercent: 65,
+          resetAt: '2027-01-05T00:00:00Z',
+          periodHours: 168,
+        },
+      ],
+    };
+
+    const codexSnapshot: HomeQuotaCredentialSnapshot = {
+      credential_id: 'cred-codex-2',
+      provider: 'codex',
+      status: 'ok',
+      primary_windows: [
+        {
+          id: 'five-hour',
+          label: '5-hour window',
+          remainingPercent: 90,
+          resetAt: '2026-12-31T12:00:00Z',
+          periodHours: 5,
+        },
+      ],
+    };
+
+    const getSpy = spyOn(apiClient, 'get').mockResolvedValue({
+      credentials: [claudeSnapshot, codexSnapshot],
+    });
+    const postSpy = spyOn(apiClient, 'post').mockRejectedValue(
+      new Error('unexpected POST /requests/api-call')
+    );
+    spies.push(getSpy, postSpy);
+
+    const map = await fetchHomeQuotaSnapshotMap();
+
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    expect(getSpy).toHaveBeenCalledWith('/quota/credentials?limit=200');
+    expect(postSpy).not.toHaveBeenCalled();
+
+    expect(map).toBeInstanceOf(Map);
+    expect(map.get('auth-101')).toEqual(claudeSnapshot);
+    expect(map.get('cred-claude-1')).toEqual(claudeSnapshot);
+    expect(map.get('cred-codex-2')).toEqual(codexSnapshot);
+  });
+
+  test('returns an empty Map when credentials list is empty', async () => {
+    const getSpy = spyOn(apiClient, 'get').mockResolvedValue({ credentials: [] });
+    spies.push(getSpy);
+
+    const map = await fetchHomeQuotaSnapshotMap();
+    expect(map.size).toBe(0);
+  });
+});
+
+describe('mapSnapshotToQuotaState', () => {
+  test('maps Claude primary_windows (claude-five-hour, claude-seven-day) into ClaudeQuotaData windows', () => {
+    const snapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'auth-claude',
+      credential_id: 'cred-claude',
+      provider: 'claude',
+      status: 'ok',
+      plan_type: 'pro',
+      observed_at: '2026-12-31T08:00:00Z',
+      primary_windows: [
+        {
+          id: 'claude-five-hour',
+          label: '5-hour',
+          remainingPercent: 75,
+          resetAt: '2026-12-31T13:00:00Z',
+          periodHours: 5,
+        },
+        {
+          id: 'claude-seven-day',
+          label: '7-day',
+          remainingPercent: 40,
+          resetAt: '2027-01-06T08:00:00Z',
+          periodHours: 168,
+        },
+      ],
+    };
+
+    const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
+    expect(state.status).toBe('success');
+    expect(state.windows).toHaveLength(2);
+    expect(state.windows[0]).toMatchObject({
+      id: 'claude-five-hour',
+      usedPercent: 25,
+      periodHours: 5,
+      resetAtMs: Date.parse('2026-12-31T13:00:00Z'),
+    });
+    expect(state.windows[1]).toMatchObject({
+      id: 'claude-seven-day',
+      usedPercent: 60,
+      periodHours: 168,
+      resetAtMs: Date.parse('2027-01-06T08:00:00Z'),
+    });
+  });
+
+  test('maps Codex primary_windows into CodexQuotaState', () => {
+    const snapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'auth-codex',
+      credential_id: 'cred-codex',
+      provider: 'codex',
+      status: 'ok',
+      plan_type: 'plus',
+      primary_windows: [
+        {
+          id: 'primary',
+          label: '5-hour',
+          remainingPercent: 50,
+          resetAt: '2026-12-31T13:00:00Z',
+          periodHours: 5,
+        },
+      ],
+    };
+
+    const state = mapSnapshotToQuotaState(snapshot, 'codex', t) as CodexQuotaState;
+    expect(state.status).toBe('success');
+    expect(state.planType).toBe('plus');
+    expect(state.windows).toHaveLength(1);
+    expect(state.windows[0]).toMatchObject({
+      id: 'primary',
+      usedPercent: 50,
+      periodHours: 5,
+      resetAtMs: Date.parse('2026-12-31T13:00:00Z'),
+    });
+  });
+
+  test('maps Antigravity snapshot into AntigravityQuotaState', () => {
+    const snapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'auth-ag',
+      credential_id: 'cred-ag',
+      provider: 'antigravity',
+      status: 'ok',
+      primary_windows: [
+        {
+          id: 'claude',
+          label: 'Claude',
+          remainingPercent: 85,
+          resetAt: '2026-12-31T14:00:00Z',
+          periodHours: 5,
+        },
+      ],
+    };
+
+    const state = mapSnapshotToQuotaState(snapshot, 'antigravity', t) as AntigravityQuotaState;
+    expect(state.status).toBe('success');
+    expect(Array.isArray(state.groups)).toBe(true);
+    expect(state.groups.length).toBeGreaterThan(0);
+    expect(state.groups[0].buckets[0]).toMatchObject({
+      remainingFraction: 0.85,
+      resetAtMs: Date.parse('2026-12-31T14:00:00Z'),
+      periodHours: 5,
+    });
+  });
+
+  test('maps xAI snapshot into XaiQuotaState', () => {
+    const snapshot: HomeQuotaCredentialSnapshot = {
+      auth_index: 'auth-xai',
+      credential_id: 'cred-xai',
+      provider: 'xai',
+      status: 'ok',
+      primary_windows: [
+        {
+          id: 'xai-weekly',
+          label: 'Weekly',
+          remainingPercent: 70,
+          resetAt: '2027-01-03T00:00:00Z',
+          periodHours: 168,
+        },
+      ],
+    };
+
+    const state = mapSnapshotToQuotaState(snapshot, 'xai', t) as XaiQuotaState;
+    expect(state.status).toBe('success');
+    expect(state.billing).not.toBeNull();
+    expect(state.billing?.resetAtMs).toBe(Date.parse('2027-01-03T00:00:00Z'));
+    expect(state.billing?.periodHours).toBe(168);
+  });
+
+  test('handles unknown and unsupported statuses cleanly without throwing', () => {
+    for (const status of ['unknown', 'unsupported'] as const) {
+      const snapshot: HomeQuotaCredentialSnapshot = {
+        auth_index: `auth-${status}`,
+        credential_id: `cred-${status}`,
+        provider: 'claude',
+        status,
+        error: `Quota ${status}`,
+      };
+
+      const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
+      expect(state.status).toBe('error');
+      expect(state.windows).toEqual([]);
+      expect(typeof state.error).toBe('string');
+      expect(state.error?.length).toBeGreaterThan(0);
+    }
+  });
+});
