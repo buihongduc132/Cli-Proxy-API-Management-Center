@@ -232,4 +232,123 @@ describe('mapSnapshotToQuotaState', () => {
       expect(state.error?.length).toBeGreaterThan(0);
     }
   });
+
+  test('reads Home v1.3.4 live items[] + quota_status + remaining_ratio/reset_at/window_seconds', async () => {
+    const liveClaudeItem = {
+      auth_index: 'live-auth-1',
+      credential_id: 'live-cred-1',
+      provider: 'claude',
+      quota_status: 'healthy',
+      primary_windows: [
+        {
+          id: 'claude-five-hour',
+          label: '5-hour',
+          status: 'healthy',
+          remaining_ratio: 0.72,
+          used_ratio: 0.28,
+          remaining: 72,
+          limit: 100,
+          reset_at: '2026-12-31T13:00:00Z',
+          window_seconds: 18000,
+          period_unit: 'hour',
+          period_value: 5,
+        },
+        {
+          id: 'claude-seven-day',
+          label: '7-day',
+          status: 'exhausted',
+          remaining_ratio: 0,
+          used_ratio: 1,
+          remaining: 0,
+          limit: 100,
+          reset_at: '2027-01-06T08:00:00Z',
+          window_seconds: 604800,
+          period_unit: 'day',
+          period_value: 7,
+        },
+      ],
+    };
+
+    const liveExhaustedCodexItem = {
+      auth_index: 'live-auth-2',
+      credential_id: 'live-cred-2',
+      provider: 'codex',
+      quota_status: 'exhausted',
+      primary_windows: [
+        {
+          id: 'primary',
+          label: '5-hour',
+          status: 'exhausted',
+          remaining_ratio: 0,
+          used_ratio: 1,
+          remaining: 0,
+          limit: 100,
+          reset_at: '2026-12-31T14:00:00Z',
+          window_seconds: 18000,
+          period_unit: 'hour',
+          period_value: 5,
+        },
+      ],
+    };
+
+    const getSpy = spyOn(apiClient, 'get').mockResolvedValue({
+      items: [liveClaudeItem, liveExhaustedCodexItem],
+    });
+    spies.push(getSpy);
+
+    const map = await fetchHomeQuotaSnapshotMap();
+    expect(map.get('live-auth-1')).toBeDefined();
+    expect(map.get('live-cred-1')).toBeDefined();
+    expect(map.get('live-auth-2')).toBeDefined();
+
+    const claudeState = mapSnapshotToQuotaState(
+      map.get('live-auth-1')!,
+      'claude',
+      t
+    ) as ClaudeQuotaState;
+    expect(claudeState.status).toBe('success');
+    expect(claudeState.windows).toHaveLength(2);
+    expect(claudeState.windows[0]).toMatchObject({
+      id: 'claude-five-hour',
+      usedPercent: 28,
+      periodHours: 5,
+      resetAtMs: Date.parse('2026-12-31T13:00:00Z'),
+    });
+    expect(claudeState.windows[1]).toMatchObject({
+      id: 'claude-seven-day',
+      usedPercent: 100,
+      periodHours: 168,
+      resetAtMs: Date.parse('2027-01-06T08:00:00Z'),
+    });
+
+    const codexState = mapSnapshotToQuotaState(
+      map.get('live-auth-2')!,
+      'codex',
+      t
+    ) as CodexQuotaState;
+    expect(codexState.status).toBe('success');
+    expect(codexState.windows[0]).toMatchObject({
+      id: 'primary',
+      usedPercent: 100,
+      periodHours: 5,
+      resetAtMs: Date.parse('2026-12-31T14:00:00Z'),
+    });
+  });
+
+  test('handles Home v1.3.4 quota_status unknown/unsupported/error without status field', () => {
+    for (const quotaStatus of ['unknown', 'unsupported', 'error'] as const) {
+      const snapshot = {
+        auth_index: `live-${quotaStatus}`,
+        credential_id: `cred-${quotaStatus}`,
+        provider: 'claude',
+        quota_status: quotaStatus,
+      } as unknown as HomeQuotaCredentialSnapshot;
+
+      const state = mapSnapshotToQuotaState(snapshot, 'claude', t) as ClaudeQuotaState;
+      expect(state.status).toBe('error');
+      expect(state.windows).toEqual([]);
+      expect(typeof state.error).toBe('string');
+      expect(state.error?.length).toBeGreaterThan(0);
+    }
+  });
 });
