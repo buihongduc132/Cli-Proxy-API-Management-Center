@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isHomeQuotaMode } from '@/services/api/quotaSnapshot';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import type { QuotaFileEntry } from '../../logic';
@@ -16,7 +17,7 @@ export function useDevinQuotaAutoLoad(
   const fileGenerations = useQuotaStore((state) => state.fileGenerations);
 
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || isHomeQuotaMode()) return;
     const targets = entries.filter(({ type, file }) => {
       if (type !== 'devin') return false;
       const key = JSON.stringify([

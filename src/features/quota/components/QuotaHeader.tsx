@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { IconRefreshCw } from '@/components/ui/icons';
-import { useCountUp } from '@/hooks/motion';
 import styles from './QuotaHeader.module.scss';
 
 export type QuotaHeaderProps = {
@@ -23,8 +22,6 @@ export function QuotaHeader(props: QuotaHeaderProps) {
   const { totalCount, loadedCount, attentionCount, refreshing, disableControls, onRefreshPage } =
     props;
   const { t } = useTranslation();
-  // 批量结果陆续落地时，「已加载」是页面上唯一滚动的数字
-  const displayLoadedCount = useCountUp(loadedCount);
 
   return (
     <header className={styles.header}>
@@ -40,7 +37,7 @@ export function QuotaHeader(props: QuotaHeaderProps) {
             ·
           </span>
           <span className={loadedCount > 0 ? styles.metaLoaded : styles.metaMuted}>
-            {t('quota_management.meta_loaded', { count: displayLoadedCount })}
+            {t('quota_management.meta_loaded', { count: loadedCount })}
           </span>
           {attentionCount > 0 && (
             <>

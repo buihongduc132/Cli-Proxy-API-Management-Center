@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 import {
   fetchHomeQuotaSnapshotMap,
   findHomeQuotaSnapshot,
+  isHomeQuotaMode,
   mapSnapshotToQuotaState,
   type HomeQuotaCredentialSnapshot,
 } from '@/services/api/quotaSnapshot';
@@ -164,7 +165,7 @@ export function useQuotaBatchLoader() {
             });
             results.forEach((result, index) => {
               const state = committedStates.get(result.cacheKey);
-              if (result.status === 'success' && state) {
+              if (result.status === 'success' && state && !isHomeQuotaMode()) {
                 void enrichQuotaInBackground(adapter, entries[index].file, result.data, state, t);
               }
             });

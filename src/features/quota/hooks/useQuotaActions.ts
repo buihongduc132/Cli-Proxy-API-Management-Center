@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import {
   fetchHomeQuotaSnapshotMap,
   findHomeQuotaSnapshot,
+  isHomeQuotaMode,
   mapSnapshotToQuotaState,
 } from '@/services/api/quotaSnapshot';
 import {
@@ -91,7 +92,9 @@ export function useQuotaActions(disableControls: boolean) {
               ...prev,
               [cacheKey]: successState,
             }));
-            void enrichQuotaInBackground(adapter, file, data, successState, t);
+            if (!isHomeQuotaMode()) {
+              void enrichQuotaInBackground(adapter, file, data, successState, t);
+            }
             showNotification(t('auth_files.quota_refresh_success', { name: file.name }), 'success');
           });
         }

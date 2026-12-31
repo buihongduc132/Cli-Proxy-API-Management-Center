@@ -8,10 +8,12 @@ import { useAuthStore } from '@/stores';
 import { getErrorMessage, isRecord } from '@/utils/helpers';
 import type { PluginListResponse } from '@/types';
 import {
+  buildV8PluginConsoleModel,
   collectPluginResourceEntries,
   PLUGIN_RESOURCES_REFRESH_EVENT,
   resolvePluginAssetURL,
 } from './pluginResources';
+import { V8PluginConsole } from './components/V8PluginConsole';
 import styles from './PluginResourcePage.module.scss';
 
 const hasStatus = (error: unknown, status: number) => isRecord(error) && error.status === status;
@@ -80,10 +82,20 @@ export function PluginResourcePage() {
     };
   }, [loadResource]);
 
+  const plugin = useMemo(
+    () => (data?.plugins ?? []).find((item) => item.id === pluginID) ?? null,
+    [data?.plugins, pluginID]
+  );
+
   const resource = useMemo(() => {
     const entries = collectPluginResourceEntries(data?.plugins ?? []);
     return entries.find((entry) => entry.pluginID === pluginID && entry.menuIndex === menuIndex);
   }, [data?.plugins, menuIndex, pluginID]);
+
+  const consoleModel = useMemo(
+    () => (!resource && plugin && plugin.menus.length === 0 ? buildV8PluginConsoleModel(plugin) : null),
+    [plugin, resource]
+  );
 
   const iframeSrc = resource ? resolvePluginAssetURL(resource.menu.path, apiBase) : '';
 
@@ -97,6 +109,13 @@ export function PluginResourcePage() {
         <div className={styles.stateShell}>
           <EmptyState title={t('plugin_resource.unavailable')} description={error} />
         </div>
+      ) : consoleModel && plugin ? (
+        <V8PluginConsole
+          model={consoleModel}
+          plugin={plugin}
+          connected={connected}
+          onReload={() => void loadResource()}
+        />
       ) : !resource ? (
         <div className={styles.stateShell}>
           <EmptyState

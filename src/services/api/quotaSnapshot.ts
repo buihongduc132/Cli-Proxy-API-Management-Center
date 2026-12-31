@@ -20,6 +20,7 @@ import type {
   XaiBillingSummary,
   XaiQuotaState,
 } from '@/types';
+import { getStatusFromError } from '@/utils/quota';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import { apiClient } from './client';
 
@@ -50,6 +51,7 @@ export interface HomeQuotaCredentialSnapshot {
   earliest_reset_at?: string | null;
   primary_windows?: HomeQuotaWindow[];
   error?: string | null;
+  last_error?: { message?: string | null } | null;
 }
 
 interface HomeQuotaCredentialsResponse {
@@ -58,13 +60,33 @@ interface HomeQuotaCredentialsResponse {
 }
 
 const HOME_QUOTA_CREDENTIALS_ENDPOINT = '/quota/credentials?limit=200';
+let homeQuotaMode = false;
+
+export function isHomeQuotaMode(): boolean {
+  return homeQuotaMode;
+}
+
+export function setHomeQuotaMode(enabled: boolean): void {
+  homeQuotaMode = enabled;
+}
 
 export async function fetchHomeQuotaSnapshotMap(
   signal?: AbortSignal
 ): Promise<Map<string, HomeQuotaCredentialSnapshot>> {
-  const response = signal
-    ? await apiClient.get<HomeQuotaCredentialsResponse>(HOME_QUOTA_CREDENTIALS_ENDPOINT, { signal })
-    : await apiClient.get<HomeQuotaCredentialsResponse>(HOME_QUOTA_CREDENTIALS_ENDPOINT);
+  let response: HomeQuotaCredentialsResponse;
+  try {
+    response = signal
+      ? await apiClient.get<HomeQuotaCredentialsResponse>(HOME_QUOTA_CREDENTIALS_ENDPOINT, {
+          signal,
+        })
+      : await apiClient.get<HomeQuotaCredentialsResponse>(HOME_QUOTA_CREDENTIALS_ENDPOINT);
+    setHomeQuotaMode(true);
+  } catch (err: unknown) {
+    if (getStatusFromError(err) === 404) {
+      setHomeQuotaMode(false);
+    }
+    throw err;
+  }
 
   const map = new Map<string, HomeQuotaCredentialSnapshot>();
   const credentials = Array.isArray(response?.items)
@@ -145,7 +167,23 @@ const resolvePeriodHours = (window: HomeQuotaWindow): number | null => {
 const resolveResetAt = (
   window: HomeQuotaWindow | undefined,
   snapshot: HomeQuotaCredentialSnapshot
-): string | null => window?.reset_at ?? window?.resetAt ?? snapshot.earliest_reset_at ?? null;
+): string | null => {
+  const direct = window?.reset_at ?? window?.resetAt;
+  if (direct !== undefined && direct !== null) {
+    return direct;
+  }
+  if (window && (window.reset_at === null || window.resetAt === null)) {
+    const hasOtherResetAt =
+      Array.isArray(snapshot.primary_windows) &&
+      snapshot.primary_windows.some(
+        (other) => other !== window && Boolean(other?.reset_at ?? other?.resetAt)
+      );
+    if (hasOtherResetAt) {
+      return null;
+    }
+  }
+  return snapshot.earliest_reset_at ?? null;
+};
 
 const resolveUsedPercent = (window: HomeQuotaWindow): number | null => {
   if (typeof window.usedPercent === 'number' && Number.isFinite(window.usedPercent)) {
@@ -269,7 +307,73 @@ const buildErrorStateForProvider = (
   }
 };
 
-const OK_QUOTA_STATUSES = new Set(['ok', 'healthy', 'exhausted']);
+const buildIdleStateForProvider = (providerType: QuotaProviderType): QuotaCardState => {
+  switch (providerType) {
+    case 'claude': {
+      const state: ClaudeQuotaState = { status: 'idle', windows: [] };
+      return state;
+    }
+    case 'codex': {
+      const state: CodexQuotaState = {
+        status: 'idle',
+        windows: [],
+        rateLimitResetCredits: [],
+        rateLimitResetCreditsError: '',
+      };
+      return state;
+    }
+    case 'antigravity':
+    case 'google-ultra': {
+      const state: AntigravityQuotaState = {
+        status: 'idle',
+        groups: [],
+        subscription: null,
+        serverTimeOffsetMs: null,
+      };
+      return state;
+    }
+    case 'plugin': {
+      const state: PluginQuotaState = {
+        status: 'idle',
+        groups: [],
+        subscription: null,
+        summary: [],
+        serverTimeOffsetMs: null,
+      };
+      return state;
+    }
+    case 'xai': {
+      const state: XaiQuotaState = { status: 'idle', billing: null };
+      return state;
+    }
+    case 'devin': {
+      const state: DevinQuotaState = {
+        status: 'idle',
+        windows: [],
+        observedAtMs: null,
+        plan: null,
+        planStartMs: null,
+        planEndMs: null,
+      };
+      return state;
+    }
+    case 'kimi': {
+      const state: KimiQuotaState = { status: 'idle', rows: [] };
+      return state;
+    }
+    case 'copilot': {
+      const state: CopilotQuotaState = { status: 'idle' };
+      return state;
+    }
+    case 'meta': {
+      const state: MetaQuotaState = { status: 'idle' };
+      return state;
+    }
+  }
+};
+
+const OK_QUOTA_STATUSES = new Set(['ok', 'healthy', 'low', 'exhausted']);
+const IDLE_QUOTA_STATUSES = new Set(['unknown', 'unsupported']);
 
 export function mapSnapshotToQuotaState(
   snapshot: HomeQuotaCredentialSnapshot,
@@ -277,9 +381,19 @@ export function mapSnapshotToQuotaState(
   t: TFunction
 ): QuotaCardState {
   const normalizedStatus = (snapshot.quota_status ?? snapshot.status ?? '').trim().toLowerCase();
+  if (IDLE_QUOTA_STATUSES.has(normalizedStatus)) {
+    return buildIdleStateForProvider(providerType);
+  }
   if (!OK_QUOTA_STATUSES.has(normalizedStatus)) {
+    const lastErrorMessage =
+      typeof snapshot.last_error?.message === 'string' && snapshot.last_error.message.trim()
+        ? snapshot.last_error.message.trim()
+        : '';
+    const directErrorMessage =
+      typeof snapshot.error === 'string' && snapshot.error.trim() ? snapshot.error.trim() : '';
     const errorMessage =
-      (typeof snapshot.error === 'string' && snapshot.error.trim()) ||
+      lastErrorMessage ||
+      directErrorMessage ||
       t('common.unknown_error', {
         defaultValue: `Quota ${normalizedStatus || 'unknown'}`,
       });

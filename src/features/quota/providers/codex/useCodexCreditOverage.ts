@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNotificationStore, useQuotaStore } from '@/stores';
 import { apiClient } from '@/services/api';
+import { isHomeQuotaMode } from '@/services/api/quotaSnapshot';
 import type { AuthFileItem, CodexQuotaState } from '@/types';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import {
@@ -40,7 +41,10 @@ export function useCodexCreditOverage(
   const inFlight = useRef(false);
 
   const key = quota?.status === 'success' ? codexCreditOverageKey(file) : null;
-  const visible = key !== null && normalizeAuthIndex(file['auth_index'] ?? file.authIndex) !== null;
+  const visible =
+    !isHomeQuotaMode() &&
+    key !== null &&
+    normalizeAuthIndex(file['auth_index'] ?? file.authIndex) !== null;
   // While the dialog is open it keeps following the account it was opened for.
   const activeKey = open && context ? context.key : key;
   const accountId = open && context ? context.accountId : resolveCodexChatgptAccountId(file);

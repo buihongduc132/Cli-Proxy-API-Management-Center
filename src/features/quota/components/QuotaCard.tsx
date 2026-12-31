@@ -7,6 +7,7 @@ import { ProviderArtwork } from '@/components/common/ProviderArtwork';
 
 import { useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isHomeQuotaMode } from '@/services/api/quotaSnapshot';
 import { IconChevronDown, IconRefreshCw } from '@/components/ui/icons';
 import type { ClaudeQuotaState, CodexQuotaState, ResolvedTheme } from '@/types';
 import { getQuotaDisplayName } from '@/utils/quota/identity';
@@ -84,7 +85,7 @@ export function QuotaCard(props: QuotaCardProps) {
   const loading = status === 'loading';
   const claudeReset = useClaudeResetGrants(
     file,
-    entry.type === 'claude' && status !== 'idle',
+    entry.type === 'claude' && status !== 'idle' && !isHomeQuotaMode(),
     !canRefresh || loading || resetting,
     quota,
     onRefresh

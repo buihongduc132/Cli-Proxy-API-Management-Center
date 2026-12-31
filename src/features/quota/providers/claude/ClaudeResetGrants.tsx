@@ -4,6 +4,7 @@ import { useNow } from '@/hooks/useNow';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useNotificationStore } from '@/stores';
 import { apiClient } from '@/services/api/client';
+import { isHomeQuotaMode } from '@/services/api/quotaSnapshot';
 import {
   AnthropicResetGrantError,
   type AnthropicResetGrantStatus,
@@ -46,7 +47,7 @@ export function useClaudeResetGrants(
   useEffect(() => {
     const version = ++generation.current;
     setStatus(null);
-    if (!enabled || disabled || !sessionActive || !authIndex) return;
+    if (isHomeQuotaMode() || !enabled || disabled || !sessionActive || !authIndex) return;
     let cancelled = false;
     const current = () =>
       !cancelled && version === generation.current && session === apiClient.getConnectionRevision();
@@ -81,7 +82,8 @@ export function useClaudeResetGrants(
   const grants = [...(status?.grants ?? [])];
   if (pending && !grants.some((grant) => grant.id === pending.grantId)) grants.push(pending.grant);
   const expired = Boolean(pending && now - pending.createdAt >= RETRY_WINDOW_MS);
-  const blocked = !enabled || disabled || !sessionActive || !authIndex || busy || expired;
+  const blocked =
+    isHomeQuotaMode() || !enabled || disabled || !sessionActive || !authIndex || busy || expired;
   const canRedeemGrant = (grantId: unknown) =>
     !blocked && canChooseResetGrant(status, pending?.grantId, grantId, now);
   const open = Boolean(dialog && dialog.key === key && sessionActive && enabled);

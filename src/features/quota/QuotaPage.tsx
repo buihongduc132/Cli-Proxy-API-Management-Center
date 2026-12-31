@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { authFilesApi } from '@/services/api';
+import { isHomeQuotaMode } from '@/services/api/quotaSnapshot';
 import { Button } from '@/components/ui/Button';
 import { CardLayoutSwitch } from '@/components/ui/CardLayoutSwitch';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -294,7 +295,17 @@ export function QuotaPage() {
   const { resettingQuotaName, refreshQuota, resetQuota } = useQuotaActions(disableControls);
 
   const pendingRefreshRef = useRef<number | null>(null);
+  const autoLoadedGenerationRef = useRef<number | null>(null);
   const prevLoadingRef = useRef(loading);
+
+  useEffect(() => {
+    if (disableControls || loading || error || filesGeneration !== sessionGeneration) return;
+    if (autoLoadedGenerationRef.current === sessionGeneration) return;
+    autoLoadedGenerationRef.current = sessionGeneration;
+    if (pageItems.length > 0) {
+      void loadQuota(pageItems);
+    }
+  }, [disableControls, error, filesGeneration, loading, loadQuota, pageItems, sessionGeneration]);
 
   // 刷新本页额度：先重取文件列表，待其落定（loading 下降沿）再批量拉当前页额度
   const handleRefreshPage = useCallback(() => {
@@ -335,7 +346,8 @@ export function QuotaPage() {
       loading ||
       batchLoading ||
       Boolean(error) ||
-      filesGeneration !== sessionGeneration,
+      filesGeneration !== sessionGeneration ||
+      isHomeQuotaMode(),
     loadQuota
   );
 
