@@ -26,17 +26,25 @@ import { apiClient } from './client';
 export interface HomeQuotaWindow {
   id: string;
   label?: string;
+  status?: string | null;
   remainingPercent?: number | null;
   usedPercent?: number | null;
+  remaining_ratio?: number | null;
+  used_ratio?: number | null;
+  remaining?: number | null;
+  limit?: number | null;
   resetAt?: string | null;
+  reset_at?: string | null;
   periodHours?: number | null;
+  window_seconds?: number | null;
 }
 
 export interface HomeQuotaCredentialSnapshot {
   auth_index?: string;
   credential_id?: string;
   provider?: string;
-  status: string;
+  status?: string;
+  quota_status?: string;
   plan_type?: string | null;
   observed_at?: string | null;
   earliest_reset_at?: string | null;
@@ -45,6 +53,7 @@ export interface HomeQuotaCredentialSnapshot {
 }
 
 interface HomeQuotaCredentialsResponse {
+  items?: HomeQuotaCredentialSnapshot[];
   credentials?: HomeQuotaCredentialSnapshot[];
 }
 
@@ -58,7 +67,11 @@ export async function fetchHomeQuotaSnapshotMap(
     : await apiClient.get<HomeQuotaCredentialsResponse>(HOME_QUOTA_CREDENTIALS_ENDPOINT);
 
   const map = new Map<string, HomeQuotaCredentialSnapshot>();
-  const credentials = Array.isArray(response?.credentials) ? response.credentials : [];
+  const credentials = Array.isArray(response?.items)
+    ? response.items
+    : Array.isArray(response?.credentials)
+      ? response.credentials
+      : [];
 
   for (const snapshot of credentials) {
     if (!snapshot || typeof snapshot !== 'object') continue;
@@ -115,12 +128,46 @@ const formatResetLabel = (resetAt?: string | null, resetAtMs?: number | null): s
   return '-';
 };
 
+const resolvePeriodHours = (window: HomeQuotaWindow): number | null => {
+  if (typeof window.periodHours === 'number' && Number.isFinite(window.periodHours)) {
+    return window.periodHours;
+  }
+  if (
+    typeof window.window_seconds === 'number' &&
+    Number.isFinite(window.window_seconds) &&
+    window.window_seconds > 0
+  ) {
+    return window.window_seconds / 3600;
+  }
+  return null;
+};
+
+const resolveResetAt = (
+  window: HomeQuotaWindow | undefined,
+  snapshot: HomeQuotaCredentialSnapshot
+): string | null => window?.reset_at ?? window?.resetAt ?? snapshot.earliest_reset_at ?? null;
+
 const resolveUsedPercent = (window: HomeQuotaWindow): number | null => {
   if (typeof window.usedPercent === 'number' && Number.isFinite(window.usedPercent)) {
     return clampPercent(window.usedPercent);
   }
+  if (typeof window.used_ratio === 'number' && Number.isFinite(window.used_ratio)) {
+    return clampPercent(Math.round(window.used_ratio * 100));
+  }
   if (typeof window.remainingPercent === 'number' && Number.isFinite(window.remainingPercent)) {
     return clampPercent(100 - window.remainingPercent);
+  }
+  if (typeof window.remaining_ratio === 'number' && Number.isFinite(window.remaining_ratio)) {
+    return clampPercent(Math.round((1 - window.remaining_ratio) * 100));
+  }
+  if (
+    typeof window.remaining === 'number' &&
+    Number.isFinite(window.remaining) &&
+    typeof window.limit === 'number' &&
+    Number.isFinite(window.limit) &&
+    window.limit > 0
+  ) {
+    return clampPercent(Math.round(((window.limit - window.remaining) / window.limit) * 100));
   }
   return null;
 };
@@ -129,8 +176,23 @@ const resolveRemainingPercent = (window: HomeQuotaWindow): number | null => {
   if (typeof window.remainingPercent === 'number' && Number.isFinite(window.remainingPercent)) {
     return clampPercent(window.remainingPercent);
   }
+  if (typeof window.remaining_ratio === 'number' && Number.isFinite(window.remaining_ratio)) {
+    return clampPercent(Math.round(window.remaining_ratio * 100));
+  }
   if (typeof window.usedPercent === 'number' && Number.isFinite(window.usedPercent)) {
     return clampPercent(100 - window.usedPercent);
+  }
+  if (typeof window.used_ratio === 'number' && Number.isFinite(window.used_ratio)) {
+    return clampPercent(Math.round((1 - window.used_ratio) * 100));
+  }
+  if (
+    typeof window.remaining === 'number' &&
+    Number.isFinite(window.remaining) &&
+    typeof window.limit === 'number' &&
+    Number.isFinite(window.limit) &&
+    window.limit > 0
+  ) {
+    return clampPercent(Math.round((window.remaining / window.limit) * 100));
   }
   return null;
 };
@@ -207,15 +269,20 @@ const buildErrorStateForProvider = (
   }
 };
 
+const OK_QUOTA_STATUSES = new Set(['ok', 'healthy', 'exhausted']);
+
 export function mapSnapshotToQuotaState(
   snapshot: HomeQuotaCredentialSnapshot,
   providerType: QuotaProviderType,
   t: TFunction
 ): QuotaCardState {
-  if (snapshot.status !== 'ok') {
+  const normalizedStatus = (snapshot.quota_status ?? snapshot.status ?? '').trim().toLowerCase();
+  if (!OK_QUOTA_STATUSES.has(normalizedStatus)) {
     const errorMessage =
       (typeof snapshot.error === 'string' && snapshot.error.trim()) ||
-      t('common.unknown_error', { defaultValue: `Quota ${snapshot.status || 'unknown'}` });
+      t('common.unknown_error', {
+        defaultValue: `Quota ${normalizedStatus || 'unknown'}`,
+      });
     return buildErrorStateForProvider(providerType, errorMessage);
   }
 
@@ -224,7 +291,7 @@ export function mapSnapshotToQuotaState(
   switch (providerType) {
     case 'claude': {
       const windows: ClaudeQuotaWindow[] = rawWindows.map((w) => {
-        const resetAt = w.resetAt ?? snapshot.earliest_reset_at ?? null;
+        const resetAt = resolveResetAt(w, snapshot);
         const resetAtMs = parseResetAtMs(resetAt);
         return {
           id: w.id,
@@ -232,7 +299,7 @@ export function mapSnapshotToQuotaState(
           usedPercent: resolveUsedPercent(w),
           resetLabel: formatResetLabel(resetAt, resetAtMs),
           resetAtMs,
-          periodHours: w.periodHours ?? null,
+          periodHours: resolvePeriodHours(w),
         };
       });
       const state: ClaudeQuotaState = {
@@ -249,7 +316,7 @@ export function mapSnapshotToQuotaState(
 
     case 'codex': {
       const windows: CodexQuotaWindow[] = rawWindows.map((w) => {
-        const resetAt = w.resetAt ?? snapshot.earliest_reset_at ?? null;
+        const resetAt = resolveResetAt(w, snapshot);
         const resetAtMs = parseResetAtMs(resetAt);
         return {
           id: w.id,
@@ -257,7 +324,7 @@ export function mapSnapshotToQuotaState(
           usedPercent: resolveUsedPercent(w),
           resetLabel: formatResetLabel(resetAt, resetAtMs),
           resetAtMs,
-          periodHours: w.periodHours ?? null,
+          periodHours: resolvePeriodHours(w),
         };
       });
       const state: CodexQuotaState = {
@@ -274,7 +341,7 @@ export function mapSnapshotToQuotaState(
     case 'google-ultra':
     case 'plugin': {
       const buckets: AntigravityQuotaBucket[] = rawWindows.map((w) => {
-        const resetAt = w.resetAt ?? snapshot.earliest_reset_at ?? undefined;
+        const resetAt = resolveResetAt(w, snapshot) ?? undefined;
         const resetAtMs = parseResetAtMs(resetAt);
         const remaining = resolveRemainingPercent(w);
         return {
@@ -283,7 +350,7 @@ export function mapSnapshotToQuotaState(
           remainingFraction: remaining !== null ? remaining / 100 : 0,
           ...(resetAt ? { resetTime: resetAt } : {}),
           resetAtMs,
-          periodHours: w.periodHours ?? null,
+          periodHours: resolvePeriodHours(w),
         };
       });
       const groups =
@@ -322,9 +389,10 @@ export function mapSnapshotToQuotaState(
 
     case 'xai': {
       const primary = rawWindows[0];
-      const resetAt = primary?.resetAt ?? snapshot.earliest_reset_at ?? null;
+      const resetAt = resolveResetAt(primary, snapshot);
       const resetAtMs = parseResetAtMs(resetAt);
-      const periodHours = primary?.periodHours ?? (resetAtMs !== null ? 168 : null);
+      const periodHours =
+        (primary ? resolvePeriodHours(primary) : null) ?? (resetAtMs !== null ? 168 : null);
       const usagePercent = primary ? resolveUsedPercent(primary) : null;
       const billing: XaiBillingSummary | null =
         primary || resetAtMs !== null
@@ -356,13 +424,13 @@ export function mapSnapshotToQuotaState(
 
     case 'devin': {
       const windows: DevinQuotaWindow[] = rawWindows.map((w) => {
-        const resetAt = w.resetAt ?? snapshot.earliest_reset_at ?? null;
+        const resetAt = resolveResetAt(w, snapshot);
         return {
           id: w.id === 'daily' ? 'daily' : 'weekly',
           label: w.label || w.id,
           remainingPercent: resolveRemainingPercent(w),
           resetAtMs: parseResetAtMs(resetAt),
-          periodHours: w.periodHours ?? (w.id === 'daily' ? 24 : 168),
+          periodHours: resolvePeriodHours(w) ?? (w.id === 'daily' ? 24 : 168),
         };
       });
       const state: DevinQuotaState = {
@@ -378,7 +446,7 @@ export function mapSnapshotToQuotaState(
 
     case 'kimi': {
       const rows: KimiQuotaRow[] = rawWindows.map((w) => {
-        const resetAt = w.resetAt ?? snapshot.earliest_reset_at ?? null;
+        const resetAt = resolveResetAt(w, snapshot);
         const usedPercent = resolveUsedPercent(w);
         return {
           id: w.id,
@@ -386,7 +454,7 @@ export function mapSnapshotToQuotaState(
           used: usedPercent !== null ? Math.round(usedPercent) : 0,
           limit: 100,
           resetAtMs: parseResetAtMs(resetAt),
-          periodHours: w.periodHours ?? null,
+          periodHours: resolvePeriodHours(w),
         };
       });
       const state: KimiQuotaState = {
@@ -417,14 +485,15 @@ export function mapSnapshotToQuotaState(
 
     case 'meta': {
       const windows: MetaQuotaWindow[] = rawWindows.map((w) => {
-        const resetAt = w.resetAt ?? snapshot.earliest_reset_at ?? null;
+        const resetAt = resolveResetAt(w, snapshot);
         const resetAtMs = parseResetAtMs(resetAt);
+        const periodHours = resolvePeriodHours(w);
         return {
           id: w.id === 'weekly' ? 'weekly' : 'window',
           usedPercent: resolveUsedPercent(w),
           ...(resetAtMs !== null ? { resetAt: Math.floor(resetAtMs / 1000) } : {}),
-          ...(typeof w.periodHours === 'number' && w.periodHours > 0
-            ? { durationMinutes: Math.round(w.periodHours * 60) }
+          ...(typeof periodHours === 'number' && periodHours > 0
+            ? { durationMinutes: Math.round(periodHours * 60) }
             : {}),
         };
       });
