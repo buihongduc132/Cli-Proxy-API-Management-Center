@@ -8,7 +8,7 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { fetchPluginQuotaSnapshot, type PluginQuotaSnapshot } from '@/services/api/plugins';
 import { useAuthStore } from '@/stores';
 import type { PluginListEntry, PluginStoreEntry } from '@/types';
-import { buildV8PluginConsoleRoute, getPluginTitle, resolvePluginAssetURL } from './pluginResources';
+import { getPluginTitle, resolvePluginAssetURL } from './pluginResources';
 import { getPluginLogo } from './pluginLogo';
 import { getPluginStatus, type PluginRowStatus } from './pluginStatus';
 import { filterInstalledPlugins, filterStoreEntries } from './pluginSearch';
@@ -319,7 +319,6 @@ export function PluginsPage() {
               ? installed.pendingToggle.enabled
               : plugin.enabled
           }
-          getConsoleRoute={(plugin) => buildV8PluginConsoleRoute(plugin.id)}
           getUpdate={rowUpdate}
           isRowDisabled={(plugin) =>
             !connected || installed.actionBusy || installingID === plugin.id

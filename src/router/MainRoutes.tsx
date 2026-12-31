@@ -34,7 +34,6 @@ const createMainRoutes = (supportsPlugin: boolean) => [
   ...(supportsPlugin
     ? [
         { path: '/plugin-pages/:pluginId/:menuIndex', element: <PluginResourcePage /> },
-        { path: '/plugins/:pluginId/:menuIndex', element: <PluginResourcePage /> },
         { path: '/plugins', element: <PluginsPage /> },
         // The store is now the Store view of the plugins page; keep old links working.
         { path: '/plugin-store', element: <Navigate to={PLUGINS_STORE_PATH} replace /> },

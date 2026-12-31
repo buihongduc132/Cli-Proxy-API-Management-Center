@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { IconGithub, IconPlug, IconSettings, IconTrash2 } from '@/components/ui/icons';
 import type { PluginListEntry } from '@/types';
-import { buildV8PluginConsoleRoute, getPluginTitle } from '../pluginResources';
+import { getPluginTitle } from '../pluginResources';
 import { formatPluginVersion } from '../pluginStoreEntries';
 import { PLUGIN_STATUS_LABEL_KEY, PLUGIN_STATUS_TONE, type PluginRowStatus } from '../pluginStatus';
 import styles from './PluginRow.module.scss';
@@ -102,7 +101,6 @@ interface PluginRowProps {
   status: PluginRowStatus;
   checked: boolean;
   disabled: boolean;
-  consoleRoute?: string;
   update: PluginRowUpdate | null;
   onToggle: (enabled: boolean) => void;
   onConfigure: () => void;
@@ -116,7 +114,6 @@ export function PluginRow({
   status,
   checked,
   disabled,
-  consoleRoute,
   update,
   onToggle,
   onConfigure,
@@ -185,12 +182,6 @@ export function PluginRow({
             onClick={onProbeQuota}
           />
         ) : null}
-        <Link
-          className={`${styles.pill} ${styles.pillLink}`}
-          to={consoleRoute || buildV8PluginConsoleRoute(plugin.id)}
-        >
-          <span>{t('plugin_management.console', { defaultValue: 'Console' })}</span>
-        </Link>
         <span className={styles.iconGroup}>
           <button
             type="button"

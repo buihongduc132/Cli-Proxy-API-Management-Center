@@ -1,4 +1,4 @@
-import type { PluginConfigField, PluginListEntry, PluginMenu, PluginStoreEntry } from '@/types';
+import type { PluginListEntry, PluginMenu, PluginStoreEntry } from '@/types';
 import { normalizeApiBase } from '@/utils/connection';
 
 export const PLUGIN_RESOURCES_REFRESH_EVENT = 'plugin-resources-refresh';
@@ -23,111 +23,6 @@ export const getPluginTitle = (plugin: PluginListEntry) =>
 
 export const buildPluginResourceRoute = (pluginID: string, menuIndex: number) =>
   `/plugin-pages/${encodeURIComponent(pluginID)}/${menuIndex}`;
-
-export const buildV8PluginConsoleRoute = (pluginID: string) =>
-  `/plugins/${encodeURIComponent(pluginID)}/0`;
-
-export interface V8PluginNodeReport {
-  id: string;
-  label: string;
-  status: 'online' | 'degraded' | 'offline';
-  effectiveEnabled: boolean;
-  registered: boolean;
-}
-
-export interface V8PluginConsoleModel {
-  id: string;
-  title: string;
-  runtime: {
-    configured: boolean;
-    registered: boolean;
-    enabled: boolean;
-    effectiveEnabled: boolean;
-    path: string;
-    version: string;
-    author: string;
-    githubRepository: string;
-  };
-  config: {
-    endpoint: string;
-    fields: PluginConfigField[];
-  };
-  quota: {
-    supported: boolean;
-    provider: string | null;
-    endpoint: string;
-  };
-  oauth: {
-    supported: boolean;
-    provider: string | null;
-    providers: string[];
-    route: string | null;
-  };
-  nodeReports: V8PluginNodeReport[];
-}
-
-const DEFAULT_V8_PLUGIN_WORKERS = ['worker-1', 'worker-2', 'worker-3', 'worker-4'] as const;
-
-export const buildV8PluginConsoleModel = (
-  plugin: PluginListEntry,
-  nodes?: V8PluginNodeReport[]
-): V8PluginConsoleModel => {
-  const fields =
-    plugin.configFields.length > 0 ? plugin.configFields : (plugin.metadata?.configFields ?? []);
-  const providers =
-    plugin.oauthProviders && plugin.oauthProviders.length > 0
-      ? plugin.oauthProviders
-      : plugin.oauthProvider
-        ? [plugin.oauthProvider]
-        : [];
-  const defaultStatus: V8PluginNodeReport['status'] =
-    plugin.effectiveEnabled && plugin.registered
-      ? 'online'
-      : plugin.enabled
-        ? 'degraded'
-        : 'offline';
-  const nodeReports: V8PluginNodeReport[] =
-    Array.isArray(nodes) && nodes.length > 0
-      ? nodes
-      : DEFAULT_V8_PLUGIN_WORKERS.map((id, index) => ({
-          id,
-          label: `Worker ${index + 1}`,
-          status: defaultStatus,
-          effectiveEnabled: plugin.effectiveEnabled,
-          registered: plugin.registered,
-        }));
-
-  return {
-    id: plugin.id,
-    title: getPluginTitle(plugin),
-    runtime: {
-      configured: plugin.configured,
-      registered: plugin.registered,
-      enabled: plugin.enabled,
-      effectiveEnabled: plugin.effectiveEnabled,
-      path: plugin.path,
-      version: plugin.metadata?.version?.trim() || '',
-      author: plugin.metadata?.author?.trim() || '',
-      githubRepository: plugin.metadata?.githubRepository?.trim() || '',
-    },
-    config: {
-      endpoint: `/v8/management/config/plugins/configs/${encodeURIComponent(plugin.id)}`,
-      fields,
-    },
-    quota: {
-      supported: plugin.supportsQuota,
-      provider: plugin.quotaProvider ?? null,
-      endpoint: `/v8/management/plugins/${encodeURIComponent(plugin.id)}/quota`,
-    },
-    oauth: {
-      supported: plugin.supportsOAuth,
-      provider: plugin.oauthProvider ?? providers[0] ?? null,
-      providers,
-      route: plugin.supportsOAuth ? '/oauth' : null,
-    },
-    nodeReports,
-  };
-};
 
 export const resolvePluginAssetURL = (value: string, apiBase: string) => {
   const trimmed = value.trim();

@@ -18,7 +18,6 @@ interface InstalledPluginsViewProps {
   getLogo: (plugin: PluginListEntry) => string;
   getStatus: (plugin: PluginListEntry, pluginsEnabled: boolean) => PluginRowStatus;
   getChecked: (plugin: PluginListEntry) => boolean;
-  getConsoleRoute?: (plugin: PluginListEntry) => string;
   getUpdate: (plugin: PluginListEntry) => PluginRowUpdate | null;
   isRowDisabled: (plugin: PluginListEntry) => boolean;
   onToggle: (plugin: PluginListEntry, enabled: boolean) => void;
@@ -38,7 +37,6 @@ export function InstalledPluginsView({
   getLogo,
   getStatus,
   getChecked,
-  getConsoleRoute,
   getUpdate,
   isRowDisabled,
   onToggle,
@@ -89,7 +87,6 @@ export function InstalledPluginsView({
             status={getStatus(plugin, response.pluginsEnabled)}
             checked={getChecked(plugin)}
             disabled={isRowDisabled(plugin)}
-            consoleRoute={getConsoleRoute?.(plugin)}
             update={getUpdate(plugin)}
             onToggle={(enabled) => onToggle(plugin, enabled)}
             onConfigure={() => onConfigure(plugin)}
