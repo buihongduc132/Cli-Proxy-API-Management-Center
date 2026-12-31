@@ -10,6 +10,12 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  fetchHomeQuotaSnapshotMap,
+  findHomeQuotaSnapshot,
+  mapSnapshotToQuotaState,
+  type HomeQuotaCredentialSnapshot,
+} from '@/services/api/quotaSnapshot';
 import { captureQuotaCacheGeneration, commitIfQuotaCacheCurrent } from '@/stores';
 import { getStatusFromError } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
@@ -46,20 +52,77 @@ export function useQuotaBatchLoader() {
           groups.set(entry.type, group);
         });
 
+        Array.from(groups.entries()).forEach(([type, entries]) => {
+          const adapter = QUOTA_ADAPTERS[type];
+          const setQuota = getQuotaSetter(adapter);
+          commitIfQuotaCacheCurrent(cacheGeneration, () => {
+            setQuota((prev) => {
+              const nextState = { ...prev };
+              entries.forEach(({ file }) => {
+                nextState[getQuotaCacheKey(file)] = adapter.buildLoadingState();
+              });
+              return nextState;
+            });
+          });
+        });
+
+        let snapshotMap: Map<string, HomeQuotaCredentialSnapshot> | null = null;
+        let snapshotError: unknown = null;
+        let useLegacyFallback = false;
+
+        try {
+          snapshotMap = await fetchHomeQuotaSnapshotMap();
+        } catch (err: unknown) {
+          if (getStatusFromError(err) === 404) {
+            useLegacyFallback = true;
+          } else {
+            snapshotError = err;
+          }
+        }
+
+        if (requestId !== requestIdRef.current) return;
+
+        if (!useLegacyFallback) {
+          const fallbackMessage =
+            snapshotError instanceof Error ? snapshotError.message : t('common.unknown_error');
+          const fallbackStatus = snapshotError ? getStatusFromError(snapshotError) : undefined;
+
+          Array.from(groups.entries()).forEach(([type, entries]) => {
+            const adapter = QUOTA_ADAPTERS[type];
+            const setQuota = getQuotaSetter(adapter);
+            setQuota((prev) => {
+              const nextState = { ...prev };
+              entries.forEach(({ file }) => {
+                const cacheKey = getQuotaCacheKey(file);
+                commitIfQuotaCacheCurrent(
+                  cacheGeneration,
+                  () => {
+                    if (snapshotMap) {
+                      const snapshot = findHomeQuotaSnapshot(snapshotMap, file);
+                      nextState[cacheKey] = snapshot
+                        ? mapSnapshotToQuotaState(snapshot, type, t)
+                        : adapter.buildErrorState(t('common.unknown_error'));
+                    } else {
+                      nextState[cacheKey] = adapter.buildErrorState(
+                        fallbackMessage,
+                        fallbackStatus,
+                        snapshotError
+                      );
+                    }
+                  },
+                  file.name
+                );
+              });
+              return nextState;
+            });
+          });
+          return;
+        }
+
         await Promise.all(
           Array.from(groups.entries()).map(async ([type, entries]) => {
             const adapter = QUOTA_ADAPTERS[type];
             const setQuota = getQuotaSetter(adapter);
-
-            commitIfQuotaCacheCurrent(cacheGeneration, () => {
-              setQuota((prev) => {
-                const nextState = { ...prev };
-                entries.forEach(({ file }) => {
-                  nextState[getQuotaCacheKey(file)] = adapter.buildLoadingState();
-                });
-                return nextState;
-              });
-            });
 
             const results = await Promise.all(
               entries.map(async ({ file }): Promise<BatchFetchResult> => {

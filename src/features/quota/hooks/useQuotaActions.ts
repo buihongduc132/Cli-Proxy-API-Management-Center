@@ -7,6 +7,11 @@
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  fetchHomeQuotaSnapshotMap,
+  findHomeQuotaSnapshot,
+  mapSnapshotToQuotaState,
+} from '@/services/api/quotaSnapshot';
+import {
   captureQuotaCacheGeneration,
   commitIfQuotaCacheCurrent,
   useNotificationStore,
@@ -41,16 +46,55 @@ export function useQuotaActions(disableControls: boolean) {
       }));
 
       try {
-        const data = await adapter.fetchQuota(file, t);
-        commitIfQuotaCacheCurrent(cacheGeneration, () => {
-          const successState = adapter.buildSuccessState(data);
-          setQuota((prev) => ({
-            ...prev,
-            [cacheKey]: successState,
-          }));
-          void enrichQuotaInBackground(adapter, file, data, successState, t);
-          showNotification(t('auth_files.quota_refresh_success', { name: file.name }), 'success');
-        });
+        let useLegacyFallback = false;
+        try {
+          const snapshotMap = await fetchHomeQuotaSnapshotMap();
+          const snapshot = findHomeQuotaSnapshot(snapshotMap, file);
+          const nextState = snapshot
+            ? mapSnapshotToQuotaState(snapshot, adapter.type, t)
+            : adapter.buildErrorState(t('common.unknown_error'));
+
+          commitIfQuotaCacheCurrent(cacheGeneration, () => {
+            setQuota((prev) => ({
+              ...prev,
+              [cacheKey]: nextState,
+            }));
+            if (nextState.status === 'success') {
+              showNotification(
+                t('auth_files.quota_refresh_success', { name: file.name }),
+                'success'
+              );
+            } else {
+              showNotification(
+                t('auth_files.quota_refresh_failed', {
+                  name: file.name,
+                  message: nextState.error ?? t('common.unknown_error'),
+                }),
+                'error'
+              );
+            }
+          });
+          return;
+        } catch (err: unknown) {
+          if (getStatusFromError(err) === 404) {
+            useLegacyFallback = true;
+          } else {
+            throw err;
+          }
+        }
+
+        if (useLegacyFallback) {
+          const data = await adapter.fetchQuota(file, t);
+          commitIfQuotaCacheCurrent(cacheGeneration, () => {
+            const successState = adapter.buildSuccessState(data);
+            setQuota((prev) => ({
+              ...prev,
+              [cacheKey]: successState,
+            }));
+            void enrichQuotaInBackground(adapter, file, data, successState, t);
+            showNotification(t('auth_files.quota_refresh_success', { name: file.name }), 'success');
+          });
+        }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : t('common.unknown_error');
         const status = getStatusFromError(err);

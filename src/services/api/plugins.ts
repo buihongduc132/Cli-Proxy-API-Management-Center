@@ -5,7 +5,11 @@ import {
   isManagementOAuthProviderKey,
   normalizeManagementOAuthProviderKey,
 } from '@/utils/providerKeys';
+import { buildAntigravityQuotaGroups } from '@/utils/quota/builders';
 import type {
+  AntigravityQuotaGroup,
+  AntigravityQuotaSubscription,
+  AntigravityQuotaSummaryPayload,
   PluginConfigField,
   PluginConfigObject,
   PluginDeleteResult,
@@ -14,6 +18,7 @@ import type {
   PluginMetadata,
   PluginMenu,
   PluginOAuthProviderEntry,
+  PluginQuotaMetric,
   PluginStoreEntry,
   PluginStoreInstallResult,
   PluginStoreLocale,
@@ -399,3 +404,98 @@ export const pluginStoreApi = {
     return normalizeInstallResult(data);
   },
 };
+
+export type PluginQuotaPayload = AntigravityQuotaSummaryPayload & {
+  subscription?: Partial<AntigravityQuotaSubscription> | null;
+  summary?: Array<Partial<PluginQuotaMetric>>;
+};
+
+export interface PluginQuotaSnapshot {
+  summary: PluginQuotaMetric[];
+  groups: AntigravityQuotaGroup[];
+  subscription: AntigravityQuotaSubscription | null;
+}
+
+export const normalizePluginQuotaSummary = (
+  summary: PluginQuotaPayload['summary']
+): PluginQuotaMetric[] => {
+  if (!Array.isArray(summary)) return [];
+  return summary.flatMap((metric) => {
+    const key = typeof metric.key === 'string' ? metric.key.trim() : '';
+    const label = typeof metric.label === 'string' ? metric.label.trim() : '';
+    if (!key || !label || typeof metric.value !== 'number' || !Number.isFinite(metric.value))
+      return [];
+    const format =
+      metric.format === 'currency' || metric.format === 'number' ? metric.format : undefined;
+    const unit =
+      typeof metric.unit === 'string' && metric.unit.trim() ? metric.unit.trim() : undefined;
+    const currency =
+      format === 'currency' &&
+      typeof metric.currency === 'string' &&
+      /^[A-Z]{3}$/.test(metric.currency)
+        ? metric.currency
+        : undefined;
+    return [{ key, label, value: metric.value, unit, format, currency }];
+  });
+};
+
+export const normalizePluginQuotaSubscription = (
+  subscription: PluginQuotaPayload['subscription']
+): AntigravityQuotaSubscription | null => {
+  if (!subscription) return null;
+  const value = (field: unknown) =>
+    typeof field === 'string' && field.trim() ? field.trim() : null;
+  return {
+    plan: value(subscription.plan),
+    tierName: value(subscription.tierName),
+    tierId: value(subscription.tierId),
+  };
+};
+
+const normalizePluginQuotaGroups = (payload: PluginQuotaPayload): AntigravityQuotaGroup[] => {
+  if (!Array.isArray(payload.groups)) return [];
+  const enrichedGroups = payload.groups.map((group) => {
+    if (!isRecord(group)) return group;
+    const rawBuckets = Array.isArray(group.buckets)
+      ? group.buckets.map((bucket) =>
+          isRecord(bucket)
+            ? {
+                ...bucket,
+                bucketId: bucket.bucketId ?? bucket.bucket_id ?? bucket.id,
+                displayName: bucket.displayName ?? bucket.display_name ?? bucket.label,
+              }
+            : bucket
+        )
+      : group.buckets;
+    return {
+      ...group,
+      displayName: group.displayName ?? group.display_name ?? group.label,
+      buckets: rawBuckets,
+    };
+  });
+  const built = buildAntigravityQuotaGroups({
+    ...payload,
+    groups: enrichedGroups as AntigravityQuotaSummaryPayload['groups'],
+  });
+  return built.map((group, idx) => {
+    const raw = payload.groups?.[idx];
+    const rawId = isRecord(raw) && typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : '';
+    return rawId ? { ...group, id: rawId } : group;
+  });
+};
+
+export async function fetchPluginQuotaSnapshot(
+  pluginId: string,
+  authIndex: string
+): Promise<PluginQuotaSnapshot> {
+  const payload = await apiClient.post<PluginQuotaPayload>(
+    `/plugins/${encodeURIComponent(pluginId)}/quota`,
+    { auth_index: authIndex }
+  );
+  const safePayload = isRecord(payload) ? (payload as PluginQuotaPayload) : {};
+  return {
+    summary: normalizePluginQuotaSummary(safePayload.summary),
+    groups: normalizePluginQuotaGroups(safePayload),
+    subscription: normalizePluginQuotaSubscription(safePayload.subscription),
+  };
+}

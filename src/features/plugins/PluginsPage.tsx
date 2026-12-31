@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Modal } from '@/components/ui/Modal';
 import { IconAlertTriangle, IconSearch } from '@/components/ui/icons';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
+import { fetchPluginQuotaSnapshot, type PluginQuotaSnapshot } from '@/services/api/plugins';
 import { useAuthStore } from '@/stores';
 import type { PluginListEntry, PluginStoreEntry } from '@/types';
-import { resolvePluginAssetURL } from './pluginResources';
+import { getPluginTitle, resolvePluginAssetURL } from './pluginResources';
 import { getPluginLogo } from './pluginLogo';
 import { getPluginStatus, type PluginRowStatus } from './pluginStatus';
 import { filterInstalledPlugins, filterStoreEntries } from './pluginSearch';
@@ -48,6 +51,46 @@ export function PluginsPage() {
     setStoreLayout(layout);
     writeStoreLayout(layout);
   };
+
+  const [probingPlugin, setProbingPlugin] = useState<PluginListEntry | null>(null);
+  const [probeAuthIndex, setProbeAuthIndex] = useState('');
+  const [probeLoading, setProbeLoading] = useState(false);
+  const [probeError, setProbeError] = useState('');
+  const [probeResult, setProbeResult] = useState<PluginQuotaSnapshot | null>(null);
+
+  const openQuotaProbe = useCallback((plugin: PluginListEntry) => {
+    setProbingPlugin(plugin);
+    setProbeAuthIndex('');
+    setProbeError('');
+    setProbeResult(null);
+  }, []);
+
+  const closeQuotaProbe = useCallback(() => {
+    if (probeLoading) return;
+    setProbingPlugin(null);
+  }, [probeLoading]);
+
+  const runQuotaProbe = useCallback(async () => {
+    if (!probingPlugin) return;
+    const authIndex = probeAuthIndex.trim();
+    if (!authIndex) {
+      setProbeError(
+        t('plugin_quota.missing_auth_index', { defaultValue: 'auth_index is required' })
+      );
+      return;
+    }
+    setProbeLoading(true);
+    setProbeError('');
+    try {
+      const snapshot = await fetchPluginQuotaSnapshot(probingPlugin.id, authIndex);
+      setProbeResult(snapshot);
+    } catch (err: unknown) {
+      setProbeResult(null);
+      setProbeError(err instanceof Error ? err.message : t('common.unknown_error'));
+    } finally {
+      setProbeLoading(false);
+    }
+  }, [probingPlugin, probeAuthIndex, t]);
 
   // Each hook refreshes the other's data after a mutation. The hooks are created in sequence,
   // so the cross-calls go through a ref that is filled in once both exist.
@@ -283,6 +326,7 @@ export function PluginsPage() {
           onToggle={installed.togglePlugin}
           onConfigure={installed.openConfigSheet}
           onDelete={installed.deletePlugin}
+          onProbeQuota={openQuotaProbe}
           onClearSearch={() => setFilter('')}
           onBrowseStore={() => setView('store')}
         />
@@ -325,6 +369,78 @@ export function PluginsPage() {
       />
       <PluginInstallGateModal {...store.gateProps} />
       <PluginInstallOptionsModal {...store.installOptionsProps} />
+      <Modal
+        open={Boolean(probingPlugin)}
+        title={
+          probingPlugin
+            ? `${getPluginTitle(probingPlugin)} — ${t('plugin_management.probe_quota', { defaultValue: 'Quota Probe' })}`
+            : ''
+        }
+        onClose={closeQuotaProbe}
+        closeDisabled={probeLoading}
+        footer={
+          <>
+            <Button variant="secondary" onClick={closeQuotaProbe} disabled={probeLoading}>
+              {t('common.close', { defaultValue: 'Close' })}
+            </Button>
+            <Button onClick={() => void runQuotaProbe()} loading={probeLoading} disabled={!connected}>
+              {t('plugin_management.run_quota_probe', { defaultValue: 'Probe Quota' })}
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Input
+            label="auth_index"
+            value={probeAuthIndex}
+            onChange={(event) => setProbeAuthIndex(event.target.value)}
+            placeholder="auth_index"
+            disabled={probeLoading}
+          />
+          {probeError ? (
+            <p className={styles.notice} role="alert">
+              <IconAlertTriangle size={14} />
+              <span>{probeError}</span>
+            </p>
+          ) : null}
+          {probeResult ? (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {probeResult.subscription ? (
+                <div>
+                  <strong>Subscription:</strong>{' '}
+                  {probeResult.subscription.tierName || probeResult.subscription.plan || '-'}
+                </div>
+              ) : null}
+              {probeResult.summary.length > 0 ? (
+                <ul>
+                  {probeResult.summary.map((item) => (
+                    <li key={item.key}>
+                      {item.label}: {item.value}
+                      {item.unit ? ` ${item.unit}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {probeResult.groups.map((group) => (
+                <div key={group.id}>
+                  <strong>{group.label}</strong>
+                  <ul>
+                    {group.buckets.map((bucket) => (
+                      <li key={bucket.id}>
+                        {bucket.label}: {Math.round(bucket.remainingFraction * 100)}%
+                        {bucket.resetTime ? ` (${bucket.resetTime})` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {probeResult.summary.length === 0 && probeResult.groups.length === 0 ? (
+                <div>{t('plugin_management.probe_quota_empty', { defaultValue: 'No quota windows returned.' })}</div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
     </div>
   );
 }

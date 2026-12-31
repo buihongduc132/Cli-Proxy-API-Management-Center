@@ -105,6 +105,7 @@ interface PluginRowProps {
   onToggle: (enabled: boolean) => void;
   onConfigure: () => void;
   onDelete: () => void;
+  onProbeQuota?: () => void;
 }
 
 export function PluginRow({
@@ -117,6 +118,7 @@ export function PluginRow({
   onToggle,
   onConfigure,
   onDelete,
+  onProbeQuota,
 }: PluginRowProps) {
   const { t } = useTranslation();
   const title = getPluginTitle(plugin);
@@ -172,6 +174,13 @@ export function PluginRow({
               onClick={update.onUpdate}
             />
           </span>
+        ) : null}
+        {plugin.menus.length === 0 && plugin.supportsQuota && onProbeQuota ? (
+          <PillButton
+            label={t('plugin_management.probe_quota', { defaultValue: 'Quota Probe' })}
+            disabled={disabled}
+            onClick={onProbeQuota}
+          />
         ) : null}
         <span className={styles.iconGroup}>
           <button

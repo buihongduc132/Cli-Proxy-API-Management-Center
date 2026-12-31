@@ -23,6 +23,7 @@ interface InstalledPluginsViewProps {
   onToggle: (plugin: PluginListEntry, enabled: boolean) => void;
   onConfigure: (plugin: PluginListEntry) => void;
   onDelete: (plugin: PluginListEntry) => void;
+  onProbeQuota?: (plugin: PluginListEntry) => void;
   onClearSearch: () => void;
   onBrowseStore: () => void;
 }
@@ -41,6 +42,7 @@ export function InstalledPluginsView({
   onToggle,
   onConfigure,
   onDelete,
+  onProbeQuota,
   onClearSearch,
   onBrowseStore,
 }: InstalledPluginsViewProps) {
@@ -89,6 +91,11 @@ export function InstalledPluginsView({
             onToggle={(enabled) => onToggle(plugin, enabled)}
             onConfigure={() => onConfigure(plugin)}
             onDelete={() => onDelete(plugin)}
+            onProbeQuota={
+              onProbeQuota && plugin.menus.length === 0 && plugin.supportsQuota
+                ? () => onProbeQuota(plugin)
+                : undefined
+            }
           />
         ))}
       </div>

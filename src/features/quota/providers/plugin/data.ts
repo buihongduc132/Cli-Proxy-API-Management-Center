@@ -1,69 +1,27 @@
 import type { TFunction } from 'i18next';
 import type {
-  AntigravityQuotaSubscription,
-  AntigravityQuotaSummaryPayload,
   AuthFileItem,
   PluginListEntry,
-  PluginQuotaMetric,
   PluginQuotaState,
 } from '@/types';
 import { apiClient } from '@/services/api/client';
-import { pluginsApi } from '@/services/api/plugins';
+import {
+  fetchPluginQuotaSnapshot,
+  normalizePluginQuotaSummary,
+  pluginsApi,
+  type PluginQuotaSnapshot,
+} from '@/services/api/plugins';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import {
-  buildAntigravityQuotaGroups,
   isDisabledAuthFile,
   isPluginQuotaFile,
   selectedQuotaPluginId,
 } from '@/utils/quota';
 import type { QuotaProviderData } from '../types';
 
-type PluginQuotaPayload = AntigravityQuotaSummaryPayload & {
-  subscription?: Partial<AntigravityQuotaSubscription> | null;
-  summary?: Array<Partial<PluginQuotaMetric>>;
-};
+export { normalizePluginQuotaSummary };
 
-type PluginQuotaData = {
-  groups: PluginQuotaState['groups'];
-  subscription: AntigravityQuotaSubscription | null;
-  summary: PluginQuotaMetric[];
-};
-
-export const normalizePluginQuotaSummary = (
-  summary: PluginQuotaPayload['summary']
-): PluginQuotaMetric[] => {
-  if (!Array.isArray(summary)) return [];
-  return summary.flatMap((metric) => {
-    const key = typeof metric.key === 'string' ? metric.key.trim() : '';
-    const label = typeof metric.label === 'string' ? metric.label.trim() : '';
-    if (!key || !label || typeof metric.value !== 'number' || !Number.isFinite(metric.value))
-      return [];
-    const format =
-      metric.format === 'currency' || metric.format === 'number' ? metric.format : undefined;
-    const unit =
-      typeof metric.unit === 'string' && metric.unit.trim() ? metric.unit.trim() : undefined;
-    const currency =
-      format === 'currency' &&
-      typeof metric.currency === 'string' &&
-      /^[A-Z]{3}$/.test(metric.currency)
-        ? metric.currency
-        : undefined;
-    return [{ key, label, value: metric.value, unit, format, currency }];
-  });
-};
-
-const normalizeSubscription = (
-  subscription: PluginQuotaPayload['subscription']
-): AntigravityQuotaSubscription | null => {
-  if (!subscription) return null;
-  const value = (field: unknown) =>
-    typeof field === 'string' && field.trim() ? field.trim() : null;
-  return {
-    plan: value(subscription.plan),
-    tierName: value(subscription.tierName),
-    tierId: value(subscription.tierId),
-  };
-};
+type PluginQuotaData = PluginQuotaSnapshot;
 
 const normalizeProviderId = (value: unknown) =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -137,15 +95,7 @@ export const fetchPluginQuota = async (
   }
   if (!pluginId) throw new Error(t('plugin_quota.plugin_not_found', { provider }));
 
-  const payload = await apiClient.post<PluginQuotaPayload>(
-    `/plugins/${encodeURIComponent(pluginId)}/quota`,
-    { auth_index: authIndex }
-  );
-  return {
-    groups: buildAntigravityQuotaGroups(payload),
-    subscription: normalizeSubscription(payload.subscription),
-    summary: normalizePluginQuotaSummary(payload.summary),
-  };
+  return fetchPluginQuotaSnapshot(pluginId, authIndex);
 };
 
 export const PLUGIN_CONFIG: QuotaProviderData<PluginQuotaState, PluginQuotaData> = {
